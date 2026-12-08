@@ -3,7 +3,7 @@ name: Sync Flavors
 # Claudeが更新のたびにこのファイルを読み、図鑑にない新しいフレーバーの味を調べて index.html に追加します。
 on:
   schedule:
-    - cron: '13 */6 * * *'   # 6時間ごと
+    - cron: '10 15,21 * * *'   # 毎日 日本時間 0:10 と 6:10 の2回（UTC 15:10 / 21:10）
   workflow_dispatch:
 permissions:
   contents: write
