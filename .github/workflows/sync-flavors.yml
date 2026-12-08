@@ -71,8 +71,30 @@ jobs:
             git checkout --orphan reach-data
             git rm -rf . >/dev/null 2>&1 || true
           fi
+          # --- 入荷の記録：前回の在庫と比べて、増えたもの・新しく入ったものを arrivals.json に追記します ---
+          cat > arrivals.js << 'JS'
+          const fs = require('fs');
+          const [,, newP, oldP, outP] = process.argv;
+          const nw = JSON.parse(fs.readFileSync(newP, 'utf8'));
+          let old = null; try { old = JSON.parse(fs.readFileSync(oldP, 'utf8')); } catch (e) {}
+          let arr = { updatedAt: '', items: [] }; try { arr = JSON.parse(fs.readFileSync(outP, 'utf8')); } catch (e) {}
+          const jst = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+          if (old && Array.isArray(old.items) && old.items.length) {
+            const om = {}; old.items.forEach(i => { om[i.brand + '|' + i.name] = +i.stock || 0; });
+            const have = new Set(arr.items.map(a => a.date + '|' + a.brand + '|' + a.name));
+            nw.items.forEach(i => {
+              const k = i.brand + '|' + i.name, s = +i.stock || 0, o = om[k];
+              const inc = (o === undefined && s > 0) || (o !== undefined && s > o);
+              if (inc && !have.has(jst + '|' + k)) arr.items.unshift({ date: jst, brand: i.brand, name: i.name, kind: o === undefined ? 'new' : 'restock' });
+            });
+          }
+          arr.items = arr.items.slice(0, 300); arr.updatedAt = nw.updatedAt;
+          fs.writeFileSync(outP, JSON.stringify(arr));
+          console.log('arrivals total', arr.items.length);
+          JS
+          node arrivals.js /tmp/flavors.json flavors.json arrivals.json
           cp /tmp/flavors.json flavors.json
-          git add flavors.json
+          git add flavors.json arrivals.json
           if git diff --cached --quiet; then echo "no change"; exit 0; fi
           git commit -m "chore: update flavors.json" >/dev/null
           git push origin reach-data
