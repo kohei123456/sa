@@ -1,0 +1,59 @@
+name: Sync Days
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: reach
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Read open and closed days from Supabase
+        env:
+          SUPABASE_KEY_SECRET: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          export SUPABASE_KEY="$SUPABASE_KEY_SECRET"
+          if [ -z "$SUPABASE_KEY" ]; then
+            SUPABASE_KEY=$(grep -o 'apikey: eyJ[A-Za-z0-9_.-]*' .github/workflows/keep-alive.yml | head -1 | sed 's/apikey: //')
+            export SUPABASE_KEY
+          fi
+          echo "::add-mask::$SUPABASE_KEY"
+          cat > /tmp/days.js << 'JS'
+          const fs = require('fs');
+          const URL = 'https://qaqqmurndkwpfznjskbk.supabase.co';
+          const KEY = process.env.SUPABASE_KEY || '';
+          (async () => {
+            if (!KEY) throw new Error('no key');
+            const q = '/rest/v1/uwasa_store?id=eq.main&select=closed:data->bizClosed,open:data->bizOpen';
+            const r = await fetch(URL + q, { headers: { apikey: KEY, Authorization: 'Bearer ' + KEY } });
+            const j = await r.json();
+            if (!r.ok || !Array.isArray(j) || !j[0]) throw new Error('read error: ' + JSON.stringify(j).slice(0, 200));
+            const from = new Date(Date.now() + 9 * 3600e3 - 2 * 864e5).toISOString().slice(0, 10);
+            const pick = o => Object.keys(o || {}).filter(k => o[k] && /^\d{4}-\d\d-\d\d$/.test(k) && k >= from).sort();
+            const out = { closed: pick(j[0].closed), open: pick(j[0].open) };
+            fs.writeFileSync('/tmp/days.json', JSON.stringify(out));
+            console.log(out);
+          })().catch(e => { console.error(e.message); process.exit(1); });
+          JS
+          node /tmp/days.js
+      - name: Save to reach-data branch
+        run: |
+          git config user.name "reach-bot"
+          git config user.email "reach-bot@users.noreply.github.com"
+          git fetch origin reach-data
+          git checkout -B reach-data origin/reach-data
+          cp /tmp/days.json days.json
+          git add days.json
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -m "chore: update days.json" >/dev/null
+          git push origin reach-data
